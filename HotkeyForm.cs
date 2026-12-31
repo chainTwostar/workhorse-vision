@@ -8,7 +8,7 @@ internal sealed class HotkeyForm : Form
         ("volumeDown", "降低音量"), ("volumeUp", "提高音量"),
         ("toggleVisible", "显示／收起窗口"), ("boss", "老板键（隐藏暂停）"),
         ("browse", "选片大窗／播放此页"), ("openFile", "打开本地文件"),
-        ("loadClipboard", "载入剪贴板链接"), ("prev", "上一集（本地）"), ("next", "下一集（本地）")
+        ("prev", "上一集（本地）"), ("next", "下一集（本地）")
     };
     private readonly Dictionary<string, HotkeyBinding> _pending;
     private readonly Dictionary<string, TextBox> _boxes = new();
@@ -31,7 +31,7 @@ internal sealed class HotkeyForm : Form
         StartPosition = FormStartPosition.CenterParent;
         BackColor = Color.FromArgb(29, 31, 37);
         ForeColor = Color.WhiteSmoke;
-        Font = new Font("Microsoft JhengHei UI", 9F);
+        Font = new Font("Microsoft YaHei UI", 9F);
         KeyPreview = true;
 
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = Actions.Length + 2, Padding = new Padding(14, 12, 14, 10) };

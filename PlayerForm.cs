@@ -14,13 +14,14 @@ internal sealed class PlayerForm : Form
     private const int HtLeft = 10, HtRight = 11, HtTop = 12, HtTopLeft = 13;
     private const int HtTopRight = 14, HtBottom = 15, HtBottomLeft = 16, HtBottomRight = 17;
     private const uint ModAlt = 0x0001, ModControl = 0x0002, ModShift = 0x0004, ModNoRepeat = 0x4000;
-    private static readonly string[] Actions = { "toggle", "back", "forward", "volumeDown", "volumeUp", "toggleVisible", "boss", "browse", "openFile", "loadClipboard", "prev", "next" };
+    private static readonly string[] Actions = { "toggle", "back", "forward", "volumeDown", "volumeUp", "toggleVisible", "boss", "browse", "openFile", "prev", "next" };
     private static readonly string[] VideoExtensions = { ".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi", ".wmv", ".flv", ".ts" };
     private static readonly HttpClient ShortLinkClient = new() { Timeout = TimeSpan.FromSeconds(8) };
 
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr handle, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr handle, int id);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int virtualKey);
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam);
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly string? _initialUrl;
@@ -45,7 +46,7 @@ internal sealed class PlayerForm : Form
     private double _speed = 1;
     private readonly ComboBox _speedBox;
     private readonly NotifyIcon _tray = new();
-    private readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 120 };
+    private readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 50 };
     private readonly System.Windows.Forms.Timer _positionTimer = new() { Interval = 5000 };
     private readonly Button _browseButton = new();
     private readonly Button _hideModeButton = new();
@@ -65,6 +66,7 @@ internal sealed class PlayerForm : Form
     private string _currentMediaKey = "";
     private string[] _localPlaylist = Array.Empty<string>();
     private int _localIndex = -1;
+    private bool _prevMouseDown;
     private bool _lastBilibiliWasPaused;
     private double _lastBilibiliPosition;
 
@@ -79,9 +81,9 @@ internal sealed class PlayerForm : Form
         _volumeValue = Math.Clamp(_settings.Volume, 0, 100);
         Text = "牛马视界 Workhorse Vision";
         FormBorderStyle = FormBorderStyle.None;
-        BackColor = Color.FromArgb(42, 45, 53);
+        BackColor = Color.FromArgb(16, 23, 34);
         ForeColor = Color.WhiteSmoke;
-        Font = new Font("Microsoft JhengHei UI", 9F);
+        Font = new Font("Microsoft YaHei UI", 9F);
         MinimumSize = new Size(520, 300);
         Size = new Size(Math.Max(520, _settings.Width), Math.Max(300, _settings.Height));
         StartPosition = FormStartPosition.Manual;
@@ -94,17 +96,17 @@ internal sealed class PlayerForm : Form
         KeyPreview = true;
         Padding = new Padding(5);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(24, 26, 31), ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 28, 40), ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 19));
         Controls.Add(layout);
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 9, Margin = Padding.Empty, Padding = new Padding(6, 4, 4, 4) };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 54));
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 8, Margin = Padding.Empty, Padding = new Padding(8, 5, 6, 5) };
+        header.MouseDown += DragWindow;
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 68));
@@ -113,12 +115,9 @@ internal sealed class PlayerForm : Form
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
         layout.Controls.Add(header, 0, 0);
 
-        var title = new Label { Text = "影片", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.SizeAll };
-        title.MouseDown += DragWindow;
-        header.Controls.Add(title, 0, 0);
         _url.Dock = DockStyle.Fill;
         _url.FlatStyle = FlatStyle.Flat;
-        _url.BackColor = Color.FromArgb(39, 42, 49);
+        _url.BackColor = Color.FromArgb(28, 37, 52);
         _url.ForeColor = Color.White;
         RefreshHistoryItems();
         _url.Text = _settings.LastUrl;
@@ -127,11 +126,15 @@ internal sealed class PlayerForm : Form
         {
             if (_url.SelectedItem is HistoryItem item) { _url.Text = item.Url; LoadLink(); }
         };
-        header.Controls.Add(_url, 1, 0);
-        header.Controls.Add(MakeButton("▶", (_, _) => LoadLink()), 2, 0);
+        header.Controls.Add(_url, 0, 0);
+        var playButton = MakeButton("▶ 播放", (_, _) => LoadLink());
+        playButton.BackColor = Color.FromArgb(255, 138, 61);
+        playButton.ForeColor = Color.White;
+        playButton.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        header.Controls.Add(playButton, 1, 0);
         _pin = MakeButton(TopMost ? "◆" : "◇", (_, _) => { TopMost = !TopMost; _pin.Text = TopMost ? "◆" : "◇"; SetStatus(TopMost ? "已固定在最上層" : "已取消置頂"); });
-        header.Controls.Add(_pin, 3, 0);
-        header.Controls.Add(MakeButton("⚙", (_, _) => OpenHotkeySettings()), 4, 0);
+        header.Controls.Add(_pin, 2, 0);
+        header.Controls.Add(MakeButton("⚙", (_, _) => OpenHotkeySettings()), 3, 0);
         var speed = _speedBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill, AccessibleName = "播放倍速" };
         double[] rates = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2 };
         foreach (var rate in rates) speed.Items.Add($"{rate:0.##}×");
@@ -142,16 +145,16 @@ internal sealed class PlayerForm : Form
             if (_mediaKind == "bilibili") _ = ControlBilibili("speed", quiet: true);
             else if (_pageReady) _ = CallJs($"setSpeed({JsonSerializer.Serialize(_speed)})");
         };
-        header.Controls.Add(speed, 5, 0);
+        header.Controls.Add(speed, 4, 0);
         _parts.Visible = false;
         _parts.SelectionChangeCommitted += (_, _) => SwitchPart();
-        header.Controls.Add(_parts, 6, 0);
-        header.Controls.Add(MakeButton("─", (_, _) => _ = HideToTrayAsync()), 7, 0);
-        header.Controls.Add(MakeButton("×", (_, _) => Close()), 8, 0);
+        header.Controls.Add(_parts, 5, 0);
+        header.Controls.Add(MakeButton("─", (_, _) => _ = HideToTrayAsync()), 6, 0);
+        header.Controls.Add(MakeButton("×", (_, _) => Close()), 7, 0);
         var toolTip = new ToolTip();
-        toolTip.SetToolTip(header.GetControlFromPosition(2, 0), "載入網址並播放");
-        toolTip.SetToolTip(_pin, "切換置頂");
-        toolTip.SetToolTip(header.GetControlFromPosition(4, 0), "設定全域快捷鍵");
+        toolTip.SetToolTip(playButton, "载入地址并播放（地址栏下拉是历史记录）");
+        toolTip.SetToolTip(_pin, "切换置顶");
+        toolTip.SetToolTip(header.GetControlFromPosition(3, 0), "设置全局快捷键");
 
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(4, 3, 4, 3), WrapContents = false };
         Button ToolButton(string text, EventHandler click, int width = 76)
@@ -159,14 +162,13 @@ internal sealed class PlayerForm : Form
             var b = new Button { Text = text, Width = width, Height = 26 };
             StyleButton(b); b.Dock = DockStyle.None; b.Click += click; toolbar.Controls.Add(b); return b;
         }
-        _browseButton.Text = "选片大窗"; _browseButton.Width = 84; _browseButton.Height = 26;
+        _browseButton.Text = "🎬 选片大窗"; _browseButton.Width = 96; _browseButton.Height = 26;
         StyleButton(_browseButton); _browseButton.Dock = DockStyle.None;
         _browseButton.Click += (_, _) => ToggleBrowseMode();
         toolbar.Controls.Add(_browseButton);
-        ToolButton("打开文件", (_, _) => OpenLocalFileDialog());
-        ToolButton("上一集", (_, _) => PlayLocalOffset(-1), 64);
-        ToolButton("下一集", (_, _) => PlayLocalOffset(1), 64);
-        ToolButton("剪贴板载入", (_, _) => LoadFromClipboard(), 88);
+        ToolButton("📂 打开文件", (_, _) => OpenLocalFileDialog(), 96);
+        ToolButton("⏮ 上一集", (_, _) => PlayLocalOffset(-1), 78);
+        ToolButton("下一集 ⏭", (_, _) => PlayLocalOffset(1), 78);
         _hideModeButton.Width = 128; _hideModeButton.Height = 26;
         StyleButton(_hideModeButton); _hideModeButton.Dock = DockStyle.None;
         _hideModeButton.Click += (_, _) => CycleHideMode();
@@ -181,7 +183,7 @@ internal sealed class PlayerForm : Form
 
         _status.Text = _statusMessage;
         _status.Dock = DockStyle.Fill;
-        _status.ForeColor = Color.FromArgb(170, 181, 194);
+        _status.ForeColor = Color.FromArgb(143, 160, 181);
         _status.AutoEllipsis = true;
         _status.Padding = new Padding(7, 0, 7, 0);
         layout.Controls.Add(_status, 0, 3);
@@ -214,11 +216,14 @@ internal sealed class PlayerForm : Form
     {
         button.Dock = DockStyle.Fill;
         button.FlatStyle = FlatStyle.Flat;
-        button.FlatAppearance.BorderSize = 0;
-        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(57, 63, 75);
-        button.BackColor = Color.FromArgb(35, 38, 45);
-        button.ForeColor = Color.White;
-        button.Margin = new Padding(1);
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = Color.FromArgb(52, 65, 84);
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(46, 57, 73);
+        button.FlatAppearance.MouseDownBackColor = Color.FromArgb(255, 138, 61);
+        button.BackColor = Color.FromArgb(35, 43, 56);
+        button.ForeColor = Color.FromArgb(232, 237, 243);
+        button.Font = new Font("Microsoft YaHei UI", 9F);
+        button.Margin = new Padding(2);
         button.Cursor = Cursors.Hand;
     }
 
@@ -289,7 +294,6 @@ internal sealed class PlayerForm : Form
             case "boss": ToggleBoss(); return;
             case "browse": if (Visible) ToggleBrowseMode(); else { ShowFromHide(); ToggleBrowseMode(); } return;
             case "openFile": if (!Visible) ShowFromHide(); OpenLocalFileDialog(); return;
-            case "loadClipboard": LoadFromClipboard(); return;
             case "prev": PlayLocalOffset(-1); return;
             case "next": PlayLocalOffset(1); return;
         }
@@ -369,7 +373,19 @@ internal sealed class PlayerForm : Form
     // ---------- 托盘 / 隐藏唤醒 / 老板键 ----------
     private void InitTray()
     {
-        _tray.Icon = SystemIcons.Application;
+        try
+        {
+            using var iconStream = typeof(PlayerForm).Assembly
+                .GetManifestResourceStream("FloatVideo.Assets.app.ico");
+            if (iconStream != null)
+            {
+                Icon = new Icon(iconStream);
+                iconStream.Position = 0;
+                _tray.Icon = new Icon(iconStream);
+            }
+        }
+        catch { _tray.Icon = SystemIcons.Application; }
+        _tray.Icon ??= SystemIcons.Application;
         _tray.Text = "牛马视界（双击显示/收起）";
         _tray.Visible = true;
         var menu = new ContextMenuStrip();
@@ -377,7 +393,6 @@ internal sealed class PlayerForm : Form
         menu.Items.Add("播放 / 暂停", null, (_, _) => RunAction("toggle"));
         menu.Items.Add("选片大窗", null, (_, _) => { if (!Visible) ShowFromHide(); if (!_browseMode) ToggleBrowseMode(); });
         menu.Items.Add("打开本地文件", null, (_, _) => { if (!Visible) ShowFromHide(); OpenLocalFileDialog(); });
-        menu.Items.Add("载入剪贴板链接", null, (_, _) => LoadFromClipboard());
         menu.Items.Add(new ToolStripSeparator());
         var modeMenu = new ToolStripMenuItem("悬停隐藏方式");
         modeMenu.DropDownItems.Add("隐身（鼠标移回原处唤醒）", null, (_, _) => SetHideMode("stealth"));
@@ -498,7 +513,9 @@ internal sealed class PlayerForm : Form
         _shownAt = DateTime.UtcNow;
         _hoverArmed = Bounds.Contains(Cursor.Position);
         _outsideSince = null;
-        if (_pausedByHide)
+        _prevMouseDown = true; // 唤起那一下点击不算“点击外部”
+        // 鼠标不在窗口内时不自动播放：等鼠标移进来再续播（悬停语义）
+        if (_pausedByHide && _hoverArmed)
         {
             _pausedByHide = false;
             ResumePlayback();
@@ -535,7 +552,7 @@ internal sealed class PlayerForm : Form
             if (_wakeBounds.Contains(cursor))
             {
                 _wakeSince ??= DateTime.UtcNow;
-                if ((DateTime.UtcNow - _wakeSince.Value).TotalMilliseconds >= 250)
+                if ((DateTime.UtcNow - _wakeSince.Value).TotalMilliseconds >= 150)
                     ShowFromHide();
             }
             else _wakeSince = null;
@@ -545,6 +562,17 @@ internal sealed class PlayerForm : Form
             || WindowState != FormWindowState.Normal)
         {
             _outsideSince = null;
+            return;
+        }
+        var elapsed = (DateTime.UtcNow - _shownAt).TotalMilliseconds;
+        var mouseDown = (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0;
+        var clicked = mouseDown && !_prevMouseDown;
+        _prevMouseDown = mouseDown;
+        // 点击窗口外部：立即暂停隐藏（托盘/快捷键唤起后鼠标不在窗口内也生效）
+        if (clicked && elapsed > 500 && !Bounds.Contains(cursor)
+            && !_url.DroppedDown && !_parts.DroppedDown && !_speedBox.DroppedDown)
+        {
+            _ = HideWindowAsync(stealth: _settings.HideMode == "stealth");
             return;
         }
         // 正在操作界面时不隐藏：地址栏输入、下拉打开、鼠标按键按下（拖动/缩放/选择）
@@ -565,10 +593,15 @@ internal sealed class PlayerForm : Form
             }
             return;
         }
-        if (!_hoverArmed) return;
-        if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 2000) return;
+        if (!_hoverArmed)
+        {
+            // 唤起后给 1.2 秒把鼠标移进来；一直不进来就自动收起，不会赖着播放
+            if (elapsed > 1200)
+                _ = HideWindowAsync(stealth: _settings.HideMode == "stealth");
+            return;
+        }
         _outsideSince ??= DateTime.UtcNow;
-        if ((DateTime.UtcNow - _outsideSince.Value).TotalMilliseconds >= 600)
+        if ((DateTime.UtcNow - _outsideSince.Value).TotalMilliseconds >= 100)
             _ = HideWindowAsync(stealth: _settings.HideMode == "stealth");
     }
 
@@ -671,16 +704,6 @@ internal sealed class PlayerForm : Form
         if (next >= _localPlaylist.Length) { SetStatus("已经是同文件夹最后一个视频"); return; }
         if (!Visible) ShowFromHide();
         LoadLocalFile(_localPlaylist[next]);
-    }
-
-    private void LoadFromClipboard()
-    {
-        string text = "";
-        try { if (Clipboard.ContainsText()) text = Clipboard.GetText().Trim(); } catch { }
-        if (text == "") { SetStatus("剪贴板里没有文字链接"); return; }
-        if (!Visible) ShowFromHide();
-        _url.Text = text;
-        LoadLink();
     }
 
     // ---------- 选片大窗（game-pip 式 browse ↔ 小窗） ----------

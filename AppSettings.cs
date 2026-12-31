@@ -63,7 +63,6 @@ internal sealed class AppSettings
         ["boss"] = new(Keys.B, true, true),
         ["browse"] = new(Keys.G, true, true),
         ["openFile"] = new(Keys.O, true, true),
-        ["loadClipboard"] = new(Keys.V, true, true),
         ["prev"] = new(Keys.PageUp, true, true),
         ["next"] = new(Keys.PageDown, true, true)
     };
