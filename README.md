@@ -1,0 +1,70 @@
+# 牛马视界 · Workhorse Vision
+
+> 牛马的视界：干活的间隙，眼睛想看点别的。鼠标在，视频在；鼠标走，视频藏。
+
+一个 Windows 悬浮视频小窗：**鼠标在窗口内播放，鼠标移开自动暂停并隐藏，移回来自动续播。**
+在 [FloatVideo](https://github.com/gggggjkj/FloatVideo)（MIT）基础上改造，交互思路借鉴了
+红果桌面版的隐身唤醒、game-pip 的选片大窗、FluxBrowser 的老板键与断点续播，
+代码为在本项目底座上重新实现，未复制上述 GPL 项目的代码。
+
+## 功能
+
+- **悬停隐身（默认）**：鼠标移出窗口约 0.6 秒后暂停并隐形（点击穿透到下面的软件），
+  鼠标移回原窗口位置停留一下，自动显形续播。
+- **悬停托盘**：工具栏可切换。鼠标离开暂停并缩进系统托盘，快捷键或双击托盘图标唤起；
+  也可以完全关闭悬停隐藏，当普通置顶小窗用。
+- **选片大窗**：点「选片大窗」（Ctrl+Alt+G）放大窗口打开 Bilibili，可登录、搜索、点进视频；
+  进入视频页后点「播放此页」，自动缩回悬浮小窗播放。地址栏可输入任意网址（如 youtube.com），
+  登录状态保留。
+- **历史记录与续播**：地址栏下拉是最近 20 条记录，带续播时间点，点选直接接着看；
+  播放位置每 5 秒保存，播完自动清零。
+- **本地文件**：点「打开文件」（Ctrl+Alt+O）或把视频拖进窗口，自动生成同文件夹播放列表，
+  上一集/下一集切换，播完自动连播下一集。MP4/WebM 最稳，MKV/AVI 等可能受浏览器内核限制。
+- **剪贴板载入**：复制视频链接后按 Ctrl+Alt+V 直接载入。
+- **粘贴链接**：支持 MP4/WebM 直链、YouTube、Bilibili（含 b23.tv 短链、分 P 菜单）、倍速。
+- **老板键**：Ctrl+Alt+B 一键隐藏暂停，隐藏期间只响应唤起键。
+- 全局快捷键均可在 ⚙ 设置里自定义；窗口置顶、拖动、缩放、位置记忆；托盘菜单管理。
+
+## 快捷键（默认）
+
+| 功能 | 快捷键 |
+|---|---|
+| 播放/暂停 | Ctrl+Alt+Space |
+| 倒转/快转 10 秒 | Ctrl+Alt+←/→ |
+| 音量 -/+ | Ctrl+Alt+↓/↑ |
+| 显示/收起窗口 | Ctrl+Alt+H |
+| 老板键 | Ctrl+Alt+B |
+| 选片大窗/播放此页 | Ctrl+Alt+G |
+| 打开本地文件 | Ctrl+Alt+O |
+| 载入剪贴板链接 | Ctrl+Alt+V |
+| 上一集/下一集（本地） | Ctrl+Alt+PgUp/PgDn |
+
+## 运行要求
+
+Windows 10/11 x64，Microsoft Edge WebView2 Runtime（Win11 / 较新 Win10 自带）。
+单文件 exe 双击运行，无需安装。设置保存在 `%LOCALAPPDATA%\FloatVideo\settings.json`，
+与原版 FloatVideo 兼容，老设置会自动补齐新快捷键。
+
+## 从源码构建
+
+需要 .NET SDK，在仓库根目录执行：
+
+```powershell
+dotnet publish FloatVideo.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None
+```
+
+仓库也带了 GitHub Actions 工作流（`.github/workflows/build.yml`），
+推送或打 `v*` 标签时在 Windows 环境自动构建单文件 exe。
+
+## 开发过程
+
+这个项目是怎么从一个想法一步步定型的，见 [docs/开发过程.md](docs/开发过程.md)：
+最初的长按按键方案、四个现成方案的逐项对比、为什么选混合路线、每个功能对应的实现要点。
+
+## 协议与致谢
+
+MIT License。底座为 gggggjkj 的 FloatVideo；交互思路参考了
+[jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama)（隐身唤醒）、
+[OldSaltFish/game-pip](https://github.com/OldSaltFish/game-pip)（选片大窗）、
+[DHJComical/FluxBrowser](https://github.com/DHJComical/FluxBrowser)（老板键、续播），
+在此致谢。
