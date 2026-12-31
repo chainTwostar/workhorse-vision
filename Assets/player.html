@@ -128,8 +128,12 @@
       return false;
     }
     function pauseOnly() {
-      if (mode === 'direct') video.pause();
-      if (mode === 'youtube' && player && player.pauseVideo) player.pauseVideo();
+      if (mode === 'direct') { video.pause(); return video.paused; }
+      if (mode === 'youtube' && player && player.pauseVideo) {
+        player.pauseVideo();
+        return !player.getPlayerState || player.getPlayerState() !== YT.PlayerState.PLAYING;
+      }
+      return true;
     }
     function resumePlay() {
       if (mode === 'direct') video.play().catch(() => {});

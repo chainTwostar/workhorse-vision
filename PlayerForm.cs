@@ -73,6 +73,7 @@ internal sealed class PlayerForm : Form
     private FlowLayoutPanel _toolbar = null!;
     private bool _controlsVisible = true;
     private bool _lastBilibiliEnded;
+    private bool _lastBilibiliPaused = true;
     private double _lastBilibiliDuration;
     private DateTime _lastAutoContinueAt = DateTime.MinValue;
     private bool _lastBilibiliWasPaused;
@@ -341,6 +342,9 @@ internal sealed class PlayerForm : Form
             "const v = videos.find(x => x.clientWidth > 0 && x.clientHeight > 0) || videos[0]; " +
             "if (!v) return {found:false}; const wasPaused = v.paused; " + operation +
             " return {found:true, paused:v.paused, wasPaused, position:v.currentTime || 0, duration:Number.isFinite(v.duration) ? v.duration : 0, ended:!!v.ended}; })()";
+        var applyToAllFrames = action is "pauseOnly" or "playOnly";
+        var anyFound = false;
+        var allPaused = true;
         foreach (var frame in _frames.ToArray())
         {
             if (frame.IsDestroyed() != 0) continue;
@@ -348,6 +352,9 @@ internal sealed class PlayerForm : Form
             {
                 using var result = JsonDocument.Parse(await frame.ExecuteScriptAsync(script));
                 if (!result.RootElement.TryGetProperty("found", out var found) || !found.GetBoolean()) continue;
+                anyFound = true;
+                if (result.RootElement.TryGetProperty("paused", out var pausedNow) && !pausedNow.GetBoolean())
+                    allPaused = false;
                 _lastBilibiliWasPaused = result.RootElement.TryGetProperty("wasPaused", out var wp) && wp.GetBoolean();
                 _lastBilibiliPosition = result.RootElement.TryGetProperty("position", out var pos) ? pos.GetDouble() : 0;
                 _lastBilibiliDuration = result.RootElement.TryGetProperty("duration", out var dur) ? dur.GetDouble() : 0;
@@ -360,12 +367,13 @@ internal sealed class PlayerForm : Form
                         "forward" => "快轉 10 秒",
                         _ => $"音量 {_volumeValue}%"
                     });
-                return true;
+                if (!applyToAllFrames) { _lastBilibiliPaused = allPaused; return true; }
             }
             catch { /* The frame may be navigating or may not contain the video. */ }
         }
-        if (!quiet) SetStatus("Bilibili 影片尚未就緒，請稍候再按快捷鍵");
-        return false;
+        _lastBilibiliPaused = allPaused;
+        if (!anyFound && !quiet) SetStatus("Bilibili 影片尚未就緒，請稍候再按快捷鍵");
+        return anyFound;
     }
 
     private async Task SyncBilibiliPlayback(int loadVersion)
@@ -504,23 +512,36 @@ internal sealed class PlayerForm : Form
         catch { /* 位置保存失败不影响播放 */ }
     }
 
-    // 立即暂停（不等待查询结果）：先发暂停指令再隐藏，保证移开必暂停
-    private void PausePlaybackFast()
+    // 暂停并确认网页播放器真的停了，再隐藏。旧版发完指令立刻 Hide() 不等执行，
+    // 窗口一隐形脚本可能还没跑到 video.pause()，声音就继续放。
+    private async Task PauseAndVerifyAsync()
     {
         if (_browseMode || _mediaKind == "") return;
         _pausedByHide = true;
-        if (_mediaKind == "bilibili") _ = ControlBilibili("pauseOnly", quiet: true);
-        else _ = CallJs("pauseOnly()");
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                var pauseTask = _mediaKind == "bilibili"
+                    ? ControlBilibili("pauseOnly", quiet: true)
+                    : CallJsBool("pauseOnly()");
+                var finished = await Task.WhenAny(pauseTask, Task.Delay(1200));
+                if (finished != pauseTask) continue;
+                var paused = _mediaKind == "bilibili" ? _lastBilibiliPaused : await pauseTask;
+                if (paused) return;
+            }
+            catch { /* 重试一次 */ }
+        }
     }
 
-    private Task HideWindowAsync(bool stealth)
+    private async Task HideWindowAsync(bool stealth)
     {
-        if (_hiding || !Visible) return Task.CompletedTask;
+        if (_hiding || !Visible) return;
         _hiding = true;
         try
         {
             _wakeBounds = Bounds;
-            PausePlaybackFast();
+            await PauseAndVerifyAsync();
             _concealed = stealth;
             _wakeSince = null;
             _hoverArmed = false;
@@ -530,7 +551,6 @@ internal sealed class PlayerForm : Form
             _ = SaveCurrentPositionAsync();
         }
         finally { _hiding = false; }
-        return Task.CompletedTask;
     }
 
     private Task HideToTrayAsync() => HideWindowAsync(stealth: false);
@@ -576,7 +596,7 @@ internal sealed class PlayerForm : Form
         }
     }
 
-    // ---------- 鼠标悬停检测（轮询，不依赖 MouseLeave） ----------
+    // ---------- 鼠标悬停检测（轮询，不依赖 MouseLeave；决策在 HoverLogic，可自动测试） ----------
     private void HoverTick()
     {
         var cursor = Cursor.Position;
@@ -592,61 +612,51 @@ internal sealed class PlayerForm : Form
             else _wakeSince = null;
             return;
         }
-        if (!Visible || _browseMode || _dialogOpen || _settings.HideMode == "off"
-            || WindowState != FormWindowState.Normal)
-        {
-            _outsideSince = null;
-            return;
-        }
-        var elapsed = (DateTime.UtcNow - _shownAt).TotalMilliseconds;
+        var inside = Bounds.Contains(cursor);
+        if (inside || !_hoverArmed) _outsideSince = null;
+        else _outsideSince ??= DateTime.UtcNow;
+
         var rightDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
         var rightClicked = rightDown && !_prevRightDown;
         _prevRightDown = rightDown;
-        // 窗口内右键：显示/隐藏控制界面（选项卡），播放时可只留画面
-        if (rightClicked && Bounds.Contains(cursor))
-        {
-            ToggleControls();
-            _prevMouseDown = true;
-            return;
-        }
         var mouseDown = (GetAsyncKeyState(0x01) & 0x8000) != 0 || rightDown;
         var clicked = mouseDown && !_prevMouseDown;
         _prevMouseDown = mouseDown;
-        // 点击窗口外部：立即暂停隐藏（托盘/快捷键唤起后鼠标不在窗口内也生效）
-        if (clicked && elapsed > 500 && !Bounds.Contains(cursor)
-            && !_url.DroppedDown && !_parts.DroppedDown && !_speedBox.DroppedDown)
+
+        var action = HoverLogic.Decide(new HoverInput(
+            Visible: Visible,
+            BrowseMode: _browseMode,
+            DialogOpen: _dialogOpen,
+            HideModeOff: _settings.HideMode == "off",
+            WindowNormal: WindowState == FormWindowState.Normal,
+            CursorInside: inside,
+            UrlFocused: _url.Focused,
+            DropdownOpen: _url.DroppedDown || _parts.DroppedDown || _speedBox.DroppedDown,
+            MouseButtonsDown: MouseButtons != MouseButtons.None,
+            HoverArmed: _hoverArmed,
+            RightClicked: rightClicked,
+            Clicked: clicked,
+            ElapsedMs: (DateTime.UtcNow - _shownAt).TotalMilliseconds,
+            OutsideMs: _outsideSince == null ? 0 : (DateTime.UtcNow - _outsideSince.Value).TotalMilliseconds));
+
+        switch (action)
         {
-            _ = HideWindowAsync(stealth: _settings.HideMode == "stealth");
-            return;
-        }
-        // 正在操作界面时不隐藏：地址栏输入、下拉打开、鼠标按键按下（拖动/缩放/选择）
-        if (_url.Focused || _url.DroppedDown || _parts.DroppedDown || _speedBox.DroppedDown
-            || MouseButtons != MouseButtons.None)
-        {
-            _outsideSince = null;
-            return;
-        }
-        if (Bounds.Contains(cursor))
-        {
-            _hoverArmed = true;
-            _outsideSince = null;
-            if (_pausedByHide)
-            {
-                _pausedByHide = false;
-                ResumePlayback();
-            }
-            return;
-        }
-        if (!_hoverArmed)
-        {
-            // 唤起后给 1.2 秒把鼠标移进来；一直不进来就自动收起，不会赖着播放
-            if (elapsed > 1200)
+            case HoverAction.ToggleControls:
+                ToggleControls();
+                _prevMouseDown = true;
+                break;
+            case HoverAction.Hide:
                 _ = HideWindowAsync(stealth: _settings.HideMode == "stealth");
-            return;
+                break;
+            case HoverAction.Inside:
+                _hoverArmed = true;
+                if (_pausedByHide)
+                {
+                    _pausedByHide = false;
+                    ResumePlayback();
+                }
+                break;
         }
-        _outsideSince ??= DateTime.UtcNow;
-        if ((DateTime.UtcNow - _outsideSince.Value).TotalMilliseconds >= 100)
-            _ = HideWindowAsync(stealth: _settings.HideMode == "stealth");
     }
 
     // ---------- 历史记录 / 续播 ----------
