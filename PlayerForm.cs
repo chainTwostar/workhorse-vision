@@ -47,7 +47,7 @@ internal sealed class PlayerForm : Form
     private readonly ComboBox _speedBox;
     private readonly NotifyIcon _tray = new();
     private readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 50 };
-    private readonly System.Windows.Forms.Timer _positionTimer = new() { Interval = 5000 };
+    private readonly System.Windows.Forms.Timer _positionTimer = new() { Interval = 2000 };
     private readonly Button _browseButton = new();
     private readonly Button _hideModeButton = new();
     private bool _browseMode;
@@ -72,6 +72,9 @@ internal sealed class PlayerForm : Form
     private TableLayoutPanel _header = null!;
     private FlowLayoutPanel _toolbar = null!;
     private bool _controlsVisible = true;
+    private bool _lastBilibiliEnded;
+    private double _lastBilibiliDuration;
+    private DateTime _lastAutoContinueAt = DateTime.MinValue;
     private bool _lastBilibiliWasPaused;
     private double _lastBilibiliPosition;
 
@@ -172,8 +175,6 @@ internal sealed class PlayerForm : Form
         _browseButton.Click += (_, _) => ToggleBrowseMode();
         toolbar.Controls.Add(_browseButton);
         ToolButton("📂 打开文件", (_, _) => OpenLocalFileDialog(), 96);
-        ToolButton("⏮ 上一集", (_, _) => PlayLocalOffset(-1), 78);
-        ToolButton("下一集 ⏭", (_, _) => PlayLocalOffset(1), 78);
         _hideModeButton.Width = 128; _hideModeButton.Height = 26;
         StyleButton(_hideModeButton); _hideModeButton.Dock = DockStyle.None;
         _hideModeButton.Click += (_, _) => CycleHideMode();
@@ -202,7 +203,7 @@ internal sealed class PlayerForm : Form
         };
         InitTray();
         _hoverTimer.Tick += (_, _) => HoverTick();
-        _positionTimer.Tick += async (_, _) => await SaveCurrentPositionAsync();
+        _positionTimer.Tick += async (_, _) => { await SaveCurrentPositionAsync(); await CheckAutoContinueAsync(); };
         Shown += async (_, _) => { InstallGlobalHotkeys(); _hoverTimer.Start(); _positionTimer.Start(); await InitializeBrowser(); };
         FormClosing += (_, _) => { RemoveGlobalHotkeys(); _tray.Visible = false; _tray.Dispose(); SaveSettings(); };
         HandleCreated += (_, _) => { if (Visible) InstallGlobalHotkeys(); };
@@ -339,7 +340,7 @@ internal sealed class PlayerForm : Form
         var script = "(() => { const videos = [...document.querySelectorAll('video')]; " +
             "const v = videos.find(x => x.clientWidth > 0 && x.clientHeight > 0) || videos[0]; " +
             "if (!v) return {found:false}; const wasPaused = v.paused; " + operation +
-            " return {found:true, paused:v.paused, wasPaused, position:v.currentTime || 0}; })()";
+            " return {found:true, paused:v.paused, wasPaused, position:v.currentTime || 0, duration:Number.isFinite(v.duration) ? v.duration : 0, ended:!!v.ended}; })()";
         foreach (var frame in _frames.ToArray())
         {
             if (frame.IsDestroyed() != 0) continue;
@@ -349,6 +350,8 @@ internal sealed class PlayerForm : Form
                 if (!result.RootElement.TryGetProperty("found", out var found) || !found.GetBoolean()) continue;
                 _lastBilibiliWasPaused = result.RootElement.TryGetProperty("wasPaused", out var wp) && wp.GetBoolean();
                 _lastBilibiliPosition = result.RootElement.TryGetProperty("position", out var pos) ? pos.GetDouble() : 0;
+                _lastBilibiliDuration = result.RootElement.TryGetProperty("duration", out var dur) ? dur.GetDouble() : 0;
+                _lastBilibiliEnded = result.RootElement.TryGetProperty("ended", out var ended) && ended.GetBoolean();
                 if (!quiet)
                     SetStatus(action switch
                     {
@@ -1075,6 +1078,23 @@ internal sealed class PlayerForm : Form
         {
             return Array.Empty<VideoPart>();
         }
+    }
+
+    // 自动续播：B站多P播完自动下一P（本地文件播完自动下一个已有 ended 事件处理）
+    private async Task CheckAutoContinueAsync()
+    {
+        if (_mediaKind != "bilibili" || _browseMode || !Visible || _concealed) return;
+        if (_parts.Items.Count < 2 || _parts.SelectedIndex < 0
+            || _parts.SelectedIndex >= _parts.Items.Count - 1) return;
+        if ((DateTime.UtcNow - _lastAutoContinueAt).TotalSeconds < 10) return;
+        if (!await ControlBilibili("position", quiet: true)) return;
+        var finished = _lastBilibiliEnded
+            || (_lastBilibiliDuration > 0 && _lastBilibiliPosition >= _lastBilibiliDuration - 1);
+        if (!finished) return;
+        _lastAutoContinueAt = DateTime.UtcNow;
+        _parts.SelectedIndex++;
+        SetStatus($"自动续播下一P：{_parts.SelectedItem}");
+        SwitchPart();
     }
 
     private void SwitchPart()
