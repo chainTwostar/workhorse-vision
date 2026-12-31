@@ -7,6 +7,11 @@
 红果桌面版的隐身唤醒、game-pip 的选片大窗、FluxBrowser 的老板键与断点续播，
 代码为在本项目底座上重新实现，未复制上述 GPL 项目的代码。
 
+## 下载
+
+可执行文件在 Releases：https://github.com/chainTwostar/workhorse-vision/releases/latest
+下载 `WorkhorseVision-win-x64.exe` 双击运行。
+
 ## 功能
 
 - **悬停隐身（默认）**：鼠标移出窗口约 0.6 秒后暂停并隐形（点击穿透到下面的软件），
