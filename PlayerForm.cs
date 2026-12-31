@@ -67,6 +67,11 @@ internal sealed class PlayerForm : Form
     private string[] _localPlaylist = Array.Empty<string>();
     private int _localIndex = -1;
     private bool _prevMouseDown;
+    private bool _prevRightDown;
+    private TableLayoutPanel _layout = null!;
+    private TableLayoutPanel _header = null!;
+    private FlowLayoutPanel _toolbar = null!;
+    private bool _controlsVisible = true;
     private bool _lastBilibiliWasPaused;
     private double _lastBilibiliPosition;
 
@@ -96,14 +101,14 @@ internal sealed class PlayerForm : Form
         KeyPreview = true;
         Padding = new Padding(5);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 28, 40), ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
+        var layout = _layout = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(20, 28, 40), ColumnCount = 1, RowCount = 4, Margin = Padding.Empty };
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 19));
         Controls.Add(layout);
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 8, Margin = Padding.Empty, Padding = new Padding(8, 5, 6, 5) };
+        var header = _header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 8, Margin = Padding.Empty, Padding = new Padding(8, 5, 6, 5) };
         header.MouseDown += DragWindow;
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
@@ -156,7 +161,7 @@ internal sealed class PlayerForm : Form
         toolTip.SetToolTip(_pin, "切换置顶");
         toolTip.SetToolTip(header.GetControlFromPosition(3, 0), "设置全局快捷键");
 
-        var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(4, 3, 4, 3), WrapContents = false };
+        var toolbar = _toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(4, 3, 4, 3), WrapContents = false };
         Button ToolButton(string text, EventHandler click, int width = 76)
         {
             var b = new Button { Text = text, Width = width, Height = 26 };
@@ -429,6 +434,21 @@ internal sealed class PlayerForm : Form
         });
     }
 
+    // ---------- 控制界面显示/隐藏（右键切换，播放时仅显示画面） ----------
+    private void SetControlsVisible(bool visible)
+    {
+        _controlsVisible = visible;
+        _header.Visible = visible;
+        _toolbar.Visible = visible;
+        _status.Visible = visible;
+        _layout.RowStyles[0].Height = visible ? 42 : 0;
+        _layout.RowStyles[1].Height = visible ? 34 : 0;
+        _layout.RowStyles[3].Height = visible ? 19 : 0;
+        Padding = visible ? new Padding(5) : Padding.Empty;
+    }
+
+    private void ToggleControls() => SetControlsVisible(!_controlsVisible);
+
     private void CycleHideMode() => SetHideMode(_settings.HideMode switch
     {
         "stealth" => "tray",
@@ -481,22 +501,33 @@ internal sealed class PlayerForm : Form
         catch { /* 位置保存失败不影响播放 */ }
     }
 
-    private async Task HideWindowAsync(bool stealth)
+    // 立即暂停（不等待查询结果）：先发暂停指令再隐藏，保证移开必暂停
+    private void PausePlaybackFast()
     {
-        if (_hiding || !Visible) return;
+        if (_browseMode || _mediaKind == "") return;
+        _pausedByHide = true;
+        if (_mediaKind == "bilibili") _ = ControlBilibili("pauseOnly", quiet: true);
+        else _ = CallJs("pauseOnly()");
+    }
+
+    private Task HideWindowAsync(bool stealth)
+    {
+        if (_hiding || !Visible) return Task.CompletedTask;
         _hiding = true;
         try
         {
             _wakeBounds = Bounds;
-            _pausedByHide = await PauseIfPlayingAsync();
+            PausePlaybackFast();
             _concealed = stealth;
             _wakeSince = null;
             _hoverArmed = false;
             _outsideSince = null;
             Hide();
             ShowInTaskbar = false;
+            _ = SaveCurrentPositionAsync();
         }
         finally { _hiding = false; }
+        return Task.CompletedTask;
     }
 
     private Task HideToTrayAsync() => HideWindowAsync(stealth: false);
@@ -514,8 +545,8 @@ internal sealed class PlayerForm : Form
         _hoverArmed = Bounds.Contains(Cursor.Position);
         _outsideSince = null;
         _prevMouseDown = true; // 唤起那一下点击不算“点击外部”
-        // 鼠标不在窗口内时不自动播放：等鼠标移进来再续播（悬停语义）
-        if (_pausedByHide && _hoverArmed)
+        // 鼠标在窗口内就播放，不在就不播放（绝对悬停语义）
+        if (_hoverArmed)
         {
             _pausedByHide = false;
             ResumePlayback();
@@ -565,7 +596,17 @@ internal sealed class PlayerForm : Form
             return;
         }
         var elapsed = (DateTime.UtcNow - _shownAt).TotalMilliseconds;
-        var mouseDown = (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0;
+        var rightDown = (GetAsyncKeyState(0x02) & 0x8000) != 0;
+        var rightClicked = rightDown && !_prevRightDown;
+        _prevRightDown = rightDown;
+        // 窗口内右键：显示/隐藏控制界面（选项卡），播放时可只留画面
+        if (rightClicked && Bounds.Contains(cursor))
+        {
+            ToggleControls();
+            _prevMouseDown = true;
+            return;
+        }
+        var mouseDown = (GetAsyncKeyState(0x01) & 0x8000) != 0 || rightDown;
         var clicked = mouseDown && !_prevMouseDown;
         _prevMouseDown = mouseDown;
         // 点击窗口外部：立即暂停隐藏（托盘/快捷键唤起后鼠标不在窗口内也生效）
@@ -690,6 +731,7 @@ internal sealed class PlayerForm : Form
         SetStatus(ext is ".mkv" or ".avi" or ".wmv" or ".flv"
             ? $"正在载入 {Path.GetFileName(path)}（{ext} 可能不受浏览器内核支持，黑屏请转 MP4/WebM）"
             : $"正在载入 {Path.GetFileName(path)}（同文件夹 {_localPlaylist.Length} 个视频）");
+        SetControlsVisible(false);
         _ = CallJs($"loadMedia({JsonSerializer.Serialize(new { kind = "direct", url = mediaUrl, id = "", bvid = "", aid = "", episodeId = "", page = 1, cid = 0L, volume = _volumeValue, speed = _speed, startAt })})");
     }
 
@@ -720,6 +762,7 @@ internal sealed class PlayerForm : Form
         _smallBounds = Bounds;
         _smallTopMost = TopMost;
         _browseMode = true;
+        SetControlsVisible(true);
         _browseButton.Text = "播放此页";
         TopMost = false;
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
@@ -738,7 +781,7 @@ internal sealed class PlayerForm : Form
     private void ExitBrowseMode(bool restoreBounds)
     {
         _browseMode = false;
-        _browseButton.Text = "选片大窗";
+        _browseButton.Text = "🎬 选片大窗";
         if (restoreBounds && _smallBounds.Width > 0)
         {
             Bounds = _smallBounds;
@@ -999,6 +1042,7 @@ internal sealed class PlayerForm : Form
         _mediaKind = kind;
         _frames.Clear();
         SetStatus("正在載入影片…");
+        SetControlsVisible(false);
         _ = CallJs($"loadMedia({JsonSerializer.Serialize(new { kind, url = input, id, bvid, aid, episodeId, page, cid, volume = _volumeValue, speed = _speed, startAt })})");
     }
 
@@ -1102,6 +1146,7 @@ internal sealed class PlayerForm : Form
                     PlayLocalOffset(1);
                 return;
             }
+            if (type == "toggleControls") { if (!_browseMode) ToggleControls(); return; }
             if (type == "error") { SetStatus(data.GetProperty("message").GetString() ?? "播放失败"); return; }
             if (type == "status")
             {
